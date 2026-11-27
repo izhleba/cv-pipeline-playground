@@ -38,6 +38,18 @@ You need Python 3 and FFmpeg. FFmpeg gives you the `ffplay` video player.
    pip install -r requirements.txt
    ```
 
+## Tests
+
+Run all tests:
+
+```bash
+test/run_tests.sh
+```
+
+The script runs every tool and the main pipelines: live pipelines with named pipes, pipelines on an MP4 file, and early close of the video player. It checks the output sizes, the number of log lines, stable track IDs, and the exact crossing frames. It prints `PASS` or `FAIL` for each test. On a failure it shows the tool output. The exit code is 0 only if all tests pass.
+
+The script needs `ffmpeg` and `ffprobe`. It uses `.venv/bin/python` if it exists. All files go to a temporary folder that the script removes at the end. Each test has a time limit of 60 seconds. Set `TEST_TIMEOUT` to change it.
+
 ## Tools
 
 ### `tools/bottle_gen.py`: test video generator
@@ -385,3 +397,4 @@ We build the project step by step. We update this section after each step.
    - Added `tools/data_to_file.py`. It saves pipeline data to a log file, one line per frame.
    - Added the `.local/` folder for local files. Added commands that run the pipeline on a video file through `ffmpeg`.
    - `rect_detect` now cleans the mask with a morphological opening. Without it, compressed video gave extra thin boxes and extra track IDs.
+   - Added `test/run_tests.sh`. It runs end-to-end tests of all tools and pipelines.
