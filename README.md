@@ -88,6 +88,103 @@ python3 -m pipeline run graphs/line_crossing.json --dry-run   # check the graph,
 
 Paths in a graph file are relative to the folder of that file. So the graphs in `graphs/` use paths like `../tools/rect_detect.py`.
 
+### Graph file format
+
+One JSON file holds the whole graph. The structure:
+
+```text
+{
+  "params": { name: value }              shared values, used in commands as ${name}
+  "types":  { type_id: {description} }   data types that flow through pipes
+  "nodes": {
+    node_id: {
+      "cmd":     [argv strings]          the command of one tool
+      "inputs":  { port: {type, bind} }  input ports
+      "outputs": { port: {type, bind} }  output ports
+    }
+  }
+  "edges": [ {"from": "node.port", "to": "node.port"} ]   links from an output to an input
+}
+```
+
+A port has two fields:
+
+- `type`: a type id from `types`. An input can have a list of type ids. It then accepts any of them.
+- `bind`: how the port reaches the tool.
+  - `"stdin"` or `"stdout"`: the main pipe of the tool.
+  - An argument name, for example `"--tracks"`. The framework adds `--tracks /dev/fd/N` to the command. `/dev/fd/N` is a path to a pipe. The tool opens it like a normal file.
+
+A small example. Save it in `graphs/`. The generator makes a video. The detector finds rectangles. The detections go to a log file:
+
+```json
+{
+  "params": {"size": "640x480"},
+  "types": {
+    "video/bgr24": {"description": "Raw frames, 3 bytes per pixel, BGR order. One record per frame."},
+    "detections": {"description": "JSON Lines from rect_detect. One line per frame."}
+  },
+  "nodes": {
+    "gen": {
+      "cmd": ["python3", "../tools/bottle_gen.py", "--frames", "100", "--size", "${size}"],
+      "inputs": {},
+      "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+    },
+    "detect": {
+      "cmd": ["python3", "../tools/rect_detect.py", "--size", "${size}"],
+      "inputs": {"video": {"type": "video/bgr24", "bind": "stdin"}},
+      "outputs": {"detections": {"type": "detections", "bind": "stdout"}}
+    },
+    "det_log": {
+      "cmd": ["python3", "../tools/data_to_file.py", "--output", "../.local/detections.jsonl"],
+      "inputs": {"lines": {"type": "detections", "bind": "stdin"}},
+      "outputs": {}
+    }
+  },
+  "edges": [
+    {"from": "gen.video", "to": "detect.video"},
+    {"from": "detect.detections", "to": "det_log.lines"}
+  ]
+}
+```
+
+A node with two inputs uses `bind` with an argument for the second input. Here `draw_tracks` gets the video on stdin and the tracks through `--tracks`:
+
+```json
+"draw_tracks": {
+  "cmd": ["python3", "../tools/draw_tracks.py", "--size", "${size}"],
+  "inputs": {
+    "video": {"type": "video/bgr24", "bind": "stdin"},
+    "tracks": {"type": "tracks", "bind": "--tracks"}
+  },
+  "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+}
+```
+
+How the framework turns `graphs/line_crossing.json` into processes and pipes. Each box is one process. Each arrow is one pipe. The label shows the type and the bind of the input:
+
+```mermaid
+flowchart LR
+    gen -- "video/bgr24 · stdin" --> detect
+    gen -- "video/bgr24 · stdin" --> draw_tracks
+    detect -- "detections · stdin" --> tracker
+    tracker -- "tracks · stdin" --> line
+    tracker -- "tracks · --tracks" --> draw_tracks
+    tracker -- "tracks · stdin" --> tracks_log
+    line -- "crossings · --crossings" --> draw_crossings
+    draw_tracks -- "video/bgr24 · stdin" --> draw_crossings
+    draw_crossings -- "video/bgr24 · stdin" --> player
+```
+
+The main rules:
+
+- **Type check.** The output type must equal the input type or be in its list. Otherwise the framework stops before it starts any tool.
+- **Fan-out.** One output can link to many inputs. The framework copies the stream to each of them, like `tee`. In the diagram, `gen` and `tracker` use fan-out.
+- **Draft nodes.** A node without links is a draft. The framework skips it.
+- **Open ports.** An open input of an active node is an error. An open output goes to `/dev/null` with a warning.
+- **Errors.** If one tool fails, the framework stops all tools.
+
+See `PIPELINE_SPEC.md` for all rules and limits.
+
 ## Web UI
 
 The web UI shows a graph as nodes and links. You can change the graph and run it. The video plays in the browser.
