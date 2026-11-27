@@ -1,0 +1,44 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "bottle_gen: 200 frames to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/bottle_gen.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--frames", "200",
+                "--speed", "4.5",
+                "--fps", "25",
+                "--size", "640x480",
+                "--output", "/tmp/bottle_gen.bgr"
+            ]
+        },
+        {
+            "name": "bottle_gen: 10 seconds to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/bottle_gen.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--duration", "10",
+                "--speed", "0.5",
+                "--output", "/tmp/bottle_gen.bgr"
+            ]
+        },
+        {
+            "name": "bottle_gen: 3 classes to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/bottle_gen.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--classes", "3",
+                "--class-w", "0.1", "0.7", "0.2",
+                "--seed", "0",
+                "--output", "/tmp/bottle_gen.bgr"
+            ]
+        }
+    ]
+}

@@ -1,2 +1,4 @@
 .claude/
 .cursor/
+.venv/
+__pycache__/
