@@ -1,0 +1,8 @@
+.git
+.venv
+.local
+.claude
+.cursor
+**/__pycache__
+web/vendor
+graphs/.web_run.json

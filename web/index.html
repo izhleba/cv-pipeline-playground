@@ -1,0 +1,199 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>CV Pipeline Playground</title>
+<link rel="stylesheet" href="/vendor/litegraph.css">
+<script src="/vendor/litegraph.min.js"></script>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #222; color: #ddd;
+         height: 100vh; display: flex; flex-direction: column; }
+  #bar { padding: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  #canvas { flex: none; }
+  summary { cursor: pointer; padding: 4px 6px; background: #333; }
+  #side { flex: 0 0 40%; max-width: 660px; overflow: auto; }
+  #side:not([open]) { flex: 0 0 auto; writing-mode: vertical-lr; }
+  #side img { width: 100%; display: block; }
+  pre { overflow: auto; margin: 0; padding: 4px 6px; font: 12px monospace; }
+  #logs { height: 150px; }
+  #side pre { max-height: 200px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <select id="graphs" onchange="stop().then(loadGraph)"></select>
+  <button onclick="addViewer()">Add viewer</button>
+  <button onclick="run()">Run</button>
+  <button onclick="stop()">Stop</button>
+  <span id="state"></span>
+  <span id="params"></span>
+</div>
+<div id="main">
+  <canvas id="canvas"></canvas>
+  <details id="side" open><summary>Visualization</summary><div id="views"></div></details>
+</div>
+<details id="logpanel" open><summary>Log</summary><pre id="logs"></pre></details>
+<script>
+const graph = new LGraph();
+const canvasEl = document.getElementById("canvas");
+const lgCanvas = new LGraphCanvas(canvasEl, graph);
+let current = {params: {}, types: {}};
+
+lgCanvas.allow_searchbox = false;
+lgCanvas.showLinkMenu = (link, event) =>
+  new LiteGraph.ContextMenu(["Delete"], {event, callback: () => graph.removeLink(link.id)});
+lgCanvas.processContextMenu = (node, event) => {
+  if (node) new LiteGraph.ContextMenu(["Remove"], {event, title: node.title, callback: () => graph.remove(node)});
+};
+
+function ToolNode() { this.properties = {spec: {}}; }
+LiteGraph.registerNodeType("pipeline/tool", ToolNode);
+
+function resize() {
+  canvasEl.width = canvasEl.parentElement.clientWidth - document.getElementById("side").offsetWidth;
+  canvasEl.height = canvasEl.parentElement.clientHeight;
+  lgCanvas.setDirty(true, true);
+}
+window.addEventListener("resize", resize);
+for (const id of ["side", "logpanel"]) document.getElementById(id).addEventListener("toggle", resize);
+
+function slotType(type) { return Array.isArray(type) ? type.join(",") : type; }
+
+const isFlag = arg => /^-[A-Za-z-]/.test(arg);
+
+function parseCmd(cmd) {
+  const head = [], options = [];
+  for (const arg of cmd) {
+    if (isFlag(arg)) options.push({flag: arg, values: []});
+    else if (options.length) options[options.length - 1].values.push(arg);
+    else head.push(arg);
+  }
+  return {head, options};
+}
+
+function addNode(id, spec, pos) {
+  const node = LiteGraph.createNode("pipeline/tool");
+  node.title = id;
+  node.properties.spec = spec;
+  node.properties.args = parseCmd(spec.cmd);
+  for (const [name, port] of Object.entries(spec.inputs)) node.addInput(name, slotType(port.type));
+  for (const [name, port] of Object.entries(spec.outputs)) node.addOutput(name, slotType(port.type));
+  for (const option of node.properties.args.options)
+    node.addWidget("text", option.flag, option.values.join(" "),
+                   v => { option.values = v.trim().split(/\s+/).filter(Boolean); });
+  node.size = node.computeSize();
+  node.size[0] = Math.max(node.size[0], 260);
+  node.pos = pos;
+  graph.add(node);
+  return node;
+}
+
+function depths(data) {
+  const depth = Object.fromEntries(Object.keys(data.nodes).map(id => [id, 0]));
+  for (let i = 0; i < Object.keys(depth).length; i++)
+    for (const e of data.edges) {
+      const [src, dst] = [e.from.split(".")[0], e.to.split(".")[0]];
+      depth[dst] = Math.max(depth[dst], depth[src] + 1);
+    }
+  return depth;
+}
+
+async function loadGraph() {
+  const data = await (await fetch("/api/graph/" + graphs.value)).json();
+  current = data;
+  graph.clear();
+  views.innerHTML = "";
+  params.innerHTML = Object.entries(data.params).map(([name, value]) =>
+    `<label>${name} <input data-param="${name}" value="${value}" size="${String(value).length + 2}"></label>`).join(" ");
+  for (const input of params.querySelectorAll("input"))
+    input.onchange = () => { current.params[input.dataset.param] = input.value; };
+  const depth = depths(data), columnY = {}, nodes = {};
+  for (let [id, spec] of Object.entries(data.nodes)) {
+    if (spec.cmd[0] === "ffplay") spec = viewerSpec(id);
+    const d = depth[id];
+    nodes[id] = addNode(id, spec, [40 + d * 320, columnY[d] || 40]);
+    columnY[d] = nodes[id].pos[1] + nodes[id].size[1] + 60;
+  }
+  for (const e of data.edges) {
+    const [src, out] = e.from.split("."), [dst, inp] = e.to.split(".");
+    nodes[src].connect(nodes[src].findOutputSlot(out), nodes[dst], nodes[dst].findInputSlot(inp));
+  }
+}
+
+function viewerSpec(id) {
+  const cmd = ["python3", "../tools/web_view.py", "--name", id, "--size", "${size}"];
+  if (current.params.fps) cmd.push("--fps", "${fps}");
+  return {cmd, inputs: {video: {type: "video/bgr24", bind: "stdin"}}, outputs: {}};
+}
+
+function addViewer() {
+  const ids = graph._nodes.map(n => n.title);
+  let i = 1;
+  while (ids.includes("view" + i)) i++;
+  addNode("view" + i, viewerSpec("view" + i), [40, 40 + graph._nodes.length * 30]);
+}
+
+function toJson() {
+  const nodes = {}, edges = [];
+  for (const node of graph._nodes) {
+    const {head, options} = node.properties.args;
+    const cmd = head.concat(...options.map(o => [o.flag, ...o.values]));
+    nodes[node.title] = {...node.properties.spec, cmd};
+  }
+  for (const link of Object.values(graph.links)) {
+    if (!link) continue;
+    const src = graph.getNodeById(link.origin_id), dst = graph.getNodeById(link.target_id);
+    edges.push({from: src.title + "." + src.outputs[link.origin_slot].name,
+                to: dst.title + "." + dst.inputs[link.target_slot].name});
+  }
+  return {params: current.params, types: current.types, nodes, edges};
+}
+
+async function run() {
+  const data = toJson();
+  await fetch("/api/run", {method: "POST", body: JSON.stringify(data)});
+  const uses = (id, tool) => data.nodes[id].cmd.some(a => a.includes(tool));
+  const ids = Object.keys(data.nodes);
+  const viewers = ids.filter(id => uses(id, "web_view.py"));
+  const files = ids.filter(id => uses(id, "data_to_file.py"));
+  views.innerHTML =
+    viewers.map(id => `<details open><summary>${id}</summary>` +
+                      `<img src="/stream/${id}?t=${Date.now()}"></details>`).join("") +
+    files.map(id => `<details open><summary>${id}</summary><pre data-file="${id}"></pre></details>`).join("");
+  if (viewers.length || files.length) document.getElementById("side").open = true;
+}
+
+async function stop() { await fetch("/api/stop", {method: "POST"}); }
+
+function showText(pre, text) {
+  if (text === pre.textContent) return;
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  pre.textContent = text;
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
+
+async function poll() {
+  const s = await (await fetch("/api/status")).json();
+  state.textContent = s.running ? "running" : s.code === null ? "idle"
+    : s.code < 0 ? "stopped" : "finished, code " + s.code;
+  showText(logs, s.logs.join("\n"));
+  for (const pre of document.querySelectorAll("pre[data-file]")) {
+    const f = await (await fetch("/api/file/" + pre.dataset.file)).json();
+    pre.previousElementSibling.textContent = `${pre.dataset.file}: ${f.count} lines`;
+    showText(pre, f.tail.join("\n"));
+  }
+}
+
+(async () => {
+  resize();
+  const names = await (await fetch("/api/graphs")).json();
+  graphs.innerHTML = names.map(n => `<option>${n}</option>`).join("");
+  if (names.includes("line_crossing.json")) graphs.value = "line_crossing.json";
+  await loadGraph();
+  graph.start();
+  setInterval(poll, 1000);
+})();
+</script>
+</body>
+</html>

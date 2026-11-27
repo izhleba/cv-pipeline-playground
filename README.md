@@ -50,6 +50,54 @@ python3 -m pipeline run graphs/line_crossing.json --dry-run   # check the graph,
 
 Paths in a graph file are relative to the folder of that file. So the graphs in `graphs/` use paths like `../tools/rect_detect.py`.
 
+## Web UI
+
+The web UI shows a graph as nodes and links. You can change the graph and run it. The video plays in the browser.
+
+How to use it:
+
+1. Pick a graph in the list. The UI stops the running pipeline and loads the graph. The default graph is `graphs/line_crossing.json`.
+2. Change parameters if you want. The top bar shows the graph parameters, for example `size` and `fps`. Each node shows the options of its command, for example `--line-x 320`. Click a value to edit it. Separate several values with spaces. Changes are used at the next **Run**. The graph file does not change.
+3. Press **Add viewer** to add a viewer node. Drag a link from any `video` output to the viewer input. A viewer shows the video at that point of the graph.
+4. Press **Run**. The **Visualization** panel on the right opens. It shows the video of each viewer. It also shows each log file of a `data_to_file` node: the number of lines and the last 20 lines. The file view updates every second. The pipeline log is at the bottom.
+5. Press **Stop** to stop all tools.
+
+You can collapse the Visualization panel, each video or file in it, and the pipeline log.
+
+Limitations:
+
+- The web UI mainly shows and runs a graph. To change the graph structure, edit the JSON file in `graphs/`.
+- You cannot add tool nodes in the UI. The only node you can add is a viewer.
+- In the UI you can: add a viewer, connect or delete links, remove a node, and edit parameters and node options.
+- The UI does not save changes. They are used only for the next run.
+
+A viewer node runs `tools/web_view.py`. It reads frames and keeps the latest frame as a JPEG file. The server sends this file to the browser as MJPEG (a stream of JPEG images). A node without links is a draft. The pipeline skips it.
+
+Run the web UI with Docker. The image has Python, FFmpeg, OpenCV, and LiteGraph.js:
+
+```bash
+docker compose up --build              # open http://localhost:8000
+PORT=8080 docker compose up --build    # use another host port
+```
+
+The `.local/` folder is mounted into the container, so the logs stay on your computer. You can also run the CLI and the tests in the container:
+
+```bash
+docker compose exec app python -m pipeline run graphs/file_logs.json
+docker compose exec -e PYTHON=python app bash test/run_tests.sh
+```
+
+Run the web UI without Docker. First download LiteGraph.js once:
+
+```bash
+mkdir -p web/vendor
+curl -o web/vendor/litegraph.min.js https://cdn.jsdelivr.net/npm/litegraph.js@0.7.18/build/litegraph.min.js
+curl -o web/vendor/litegraph.css https://cdn.jsdelivr.net/npm/litegraph.js@0.7.18/css/litegraph.css
+python3 web/server.py --port 8000
+```
+
+Docker has no display, so `ffplay` does not work there. When the web UI loads a graph, it replaces each `ffplay` node with a viewer node with the same name. The graph file does not change. So `graphs/line_crossing.json` also runs in the browser.
+
 ## Tests
 
 Run all tests:
@@ -312,6 +360,14 @@ python3 tools/bottle_gen.py | python3 tools/rect_detect.py | python3 tools/centr
 | `-a`, `--append` | off | Add to the end of the file instead of overwriting it. |
 | `--pass-through` | off | Also write each line to stdout. |
 
+### `tools/web_view.py`: show video in the browser
+
+`web_view` reads raw frames from stdin. It keeps the latest frame as `<name>.jpg` in the folder from `WEB_VIEW_DIR` (default `/tmp/web_view`). It plays at `--fps`, like `ffplay`. The web UI adds this tool as a viewer node. See "Web UI".
+
+```bash
+python3 tools/bottle_gen.py | python3 tools/web_view.py --name test
+```
+
 ### Full pipeline: line crossing demo
 
 This command runs all steps and shows the result in `ffplay`:
@@ -412,3 +468,9 @@ We build the project step by step. We update this section after each step.
    - Added `test/run_tests.sh`. It runs end-to-end tests of all tools and pipelines.
 2. **Pipeline framework.** Run a graph of tools from a JSON file (`PIPELINE_SPEC.md`).
    - Added `pipeline/` and two example graphs in `graphs/`.
+3. **Web UI and Docker.** Edit and run a graph in the browser and watch the video there.
+   - Added `web/` with a LiteGraph.js graph editor and a small HTTP server.
+   - Added `tools/web_view.py`. It sends video to the browser.
+   - Added a `Dockerfile` and `compose.yaml`.
+   - The web UI shows log files of `data_to_file` nodes while they grow.
+   - The web UI loads a graph when you pick it. You can edit graph parameters and node options before a run.

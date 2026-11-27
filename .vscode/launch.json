@@ -20,6 +20,28 @@
             "args": ["run", "graphs/line_crossing.json", "--dry-run"]
         },
         {
+            "name": "web: server on port 8000",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/web/server.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "args": ["--port", "8000"]
+        },
+        {
+            "name": "web_view: 200 frames from file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/web_view.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--name", "debug",
+                "--size", "640x480",
+                "--fps", "25",
+                "<", "/tmp/bottle_gen.bgr"
+            ]
+        },
+        {
             "name": "bottle_gen: 200 frames to file",
             "type": "debugpy",
             "request": "launch",
