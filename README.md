@@ -206,12 +206,83 @@ python3 tools/draw_tracks.py --tracks /tmp/tracks.jsonl --track-tail 20 < /tmp/v
 | `-i`, `--input PATH` | `-` | Input video file. `-` means stdin. |
 | `-o`, `--output PATH` | `-` | Output video file. `-` means stdout. |
 
+### `tools/line_crossing.py`: line crossing detector
+
+The script counts objects that cross a vertical line. You set the line position with `--line-x`.
+
+A crossing counts only when the whole bounding box passes the line. The box must first be fully on one side of the line, and later fully on the other side. Each track is counted at most once. An object that first appears on the line is not counted, because we did not see it fully on one side.
+
+The script reads tracks (JSON Lines from `centroid_tracker`) from stdin. It writes one JSON line per frame. The line has the frame number, the line position, the tracks that crossed in this frame, and the total count so far:
+
+```json
+{"frame": 107, "line_x": 320, "crossings": [{"track_id": 5, "class": "rectangle", "direction": "left_to_right"}], "total": 3}
+```
+
+`direction` is `left_to_right` or `right_to_left`. Frames without crossings have `"crossings": []`.
+
+Print only the frames with crossings:
+
+```bash
+python3 tools/bottle_gen.py | python3 tools/rect_detect.py | python3 tools/centroid_tracker.py \
+    | python3 tools/line_crossing.py --line-x 320 | grep -v '"crossings": \[\]'
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `--line-x X` | 320 | X position of the vertical line in pixels. |
+| `-i`, `--input PATH` | `-` | Input tracks file. `-` means stdin. |
+| `-o`, `--output PATH` | `-` | Output crossings file. `-` means stdout. |
+
+### `tools/draw_crossings.py`: draw the line and the last crossing
+
+The script reads raw `bgr24` frames from stdin and crossings from a file (`--crossings`). It writes the frames to stdout. On each frame it draws:
+
+- the vertical line (the position comes from the crossings data);
+- next to the line: the track ID and frame number of the last crossing, and the total count.
+
+The line turns green for a few frames after each crossing.
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `-c`, `--crossings PATH` | required | Crossings file or named pipe. |
+| `--size WxH` | 640x480 | Frame size. Must match the input video. |
+| `-i`, `--input PATH` | `-` | Input video file. `-` means stdin. |
+| `-o`, `--output PATH` | `-` | Output video file. `-` means stdout. |
+
+### Full pipeline: line crossing demo
+
+This command runs all steps and shows the result in `ffplay`:
+
+1. `bottle_gen` makes the video.
+2. `tee` sends one copy of the video to the analysis branch and one copy to the drawing tools.
+3. In the analysis branch, `rect_detect` finds the rectangles and `centroid_tracker` gives them track IDs.
+4. The second `tee` sends the tracks to `draw_tracks` through `/tmp/tracks.fifo` and to `line_crossing`.
+5. `line_crossing` sends the crossings to `draw_crossings` through `/tmp/cross.fifo`.
+6. `draw_tracks` and then `draw_crossings` draw everything on the video.
+
+Create the named pipes once:
+
+```bash
+mkfifo /tmp/tracks.fifo /tmp/cross.fifo
+```
+
+Run the pipeline:
+
+```bash
+python3 tools/bottle_gen.py --classes 3 --class-w 0.1 0.7 0.2 --frames 500 \
+    | tee >(python3 tools/rect_detect.py | python3 tools/centroid_tracker.py \
+            | tee /tmp/tracks.fifo | python3 tools/line_crossing.py --line-x 320 > /tmp/cross.fifo) \
+    | python3 tools/draw_tracks.py --tracks /tmp/tracks.fifo \
+    | python3 tools/draw_crossings.py --crossings /tmp/cross.fifo \
+    | ffplay -autoexit -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i -
+```
+
 ### `tools/common/`: shared code
 
 This package holds code that more than one tool uses. Put new shared code here.
 
 - `pipe_io.py` reads and writes frames and JSON Lines records, opens files or stdin/stdout, and parses common arguments.
-- `drawing.py` draws boxes with labels, picks a color for each track ID, and draws semi-transparent lines.
+- `drawing.py` draws boxes with labels, text blocks, and semi-transparent lines, and picks a color for each track ID.
 
 ## Development history
 
@@ -223,3 +294,5 @@ We build the project step by step. We update this section after each step.
    - Added `tools/draw_detection.py`. It draws the detected boxes on the video.
    - Added `tools/centroid_tracker.py`. It gives each detected object a track ID.
    - Added `tools/draw_tracks.py`. It draws track IDs and fading trajectories on the video.
+   - Added `tools/line_crossing.py`. It counts tracks that fully cross a vertical line.
+   - Added `tools/draw_crossings.py`. It draws the line and the last crossing on the video.

@@ -95,6 +95,31 @@
                 "--input", "/tmp/bottle_gen.bgr",
                 "--output", "/tmp/bottle_gen_tracks.bgr"
             ]
+        },
+        {
+            "name": "line_crossing: file to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/line_crossing.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--line-x", "320",
+                "--input", "/tmp/bottle_gen_tracks.jsonl",
+                "--output", "/tmp/bottle_gen_crossings.jsonl"
+            ]
+        },
+        {
+            "name": "draw_crossings: file to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/draw_crossings.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--size", "640x480",
+                "--crossings", "/tmp/bottle_gen_crossings.jsonl",
+                "--input", "/tmp/bottle_gen_tracks.bgr",
+                "--output", "/tmp/bottle_gen_crossings.bgr"
+            ]
         }
     ]
 }

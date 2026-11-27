@@ -185,7 +185,7 @@ def iter_frames_with_records(
         record = None if records_ended else read_detections(records)
         if record is None and not records_ended:
             print(f"warning: records ended at frame {index}, "
-                  "next frames have no boxes", file=sys.stderr)
+                  "next frames have no overlay", file=sys.stderr)
             records_ended = True
         if record is not None and record["frame"] != index:
             print(f"warning: frame {index} got the record for frame "

@@ -44,6 +44,28 @@ def draw_labeled_box(frame: NDArray[np.uint8], bbox: Sequence[int],
                 FONT, FONT_SCALE, text_color, FONT_THICKNESS, cv2.LINE_AA)
 
 
+def draw_text_block(frame: NDArray[np.uint8], lines: Sequence[str],
+                    x: int, y: int, color: Color,
+                    text_color: Color = WHITE,
+                    align_right: bool = False) -> None:
+    """Draw lines of text on a filled box with its top corner at (x, y).
+
+    With align_right, (x, y) is the top-right corner of the box.
+    """
+    sizes = [cv2.getTextSize(line, FONT, FONT_SCALE, FONT_THICKNESS)
+             for line in lines]
+    line_h = max(h + baseline for (_, h), baseline in sizes)
+    box_w = max(w for (w, _), _ in sizes) + 2 * LABEL_PADDING
+    box_h = len(lines) * (line_h + LABEL_PADDING) + LABEL_PADDING
+    left = x - box_w if align_right else x
+    cv2.rectangle(frame, (left, y), (left + box_w, y + box_h), color,
+                  cv2.FILLED)
+    for number, line in enumerate(lines):
+        baseline_y = y + (number + 1) * (line_h + LABEL_PADDING) - 2
+        cv2.putText(frame, line, (left + LABEL_PADDING, baseline_y), FONT,
+                    FONT_SCALE, text_color, FONT_THICKNESS, cv2.LINE_AA)
+
+
 def id_color(object_id: int) -> Color:
     """Return a stable, bright BGR color for an ID."""
     hue = int((object_id * HUE_STEP % 1.0) * 180)
