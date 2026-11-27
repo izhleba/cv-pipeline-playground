@@ -140,11 +140,78 @@ python3 tools/draw_detection.py --detections /tmp/det.jsonl < /tmp/video.bgr \
 | `-i`, `--input PATH` | `-` | Input video file. `-` means stdin. |
 | `-o`, `--output PATH` | `-` | Output video file. `-` means stdout. |
 
+### `tools/centroid_tracker.py`: centroid tracker
+
+A tracker follows objects from frame to frame. It gives each object a track ID. The ID stays the same while the object moves.
+
+The script reads detections (JSON Lines from `rect_detect`) from stdin. It writes the same records to stdout and adds `track_id` to each detection:
+
+```json
+{"frame": 0, "detections": [{"class": "rectangle", "bbox": [159, 167, 67, 122], "p": 0.778, "track_id": 1}]}
+```
+
+The algorithm is a centroid tracker. A centroid is the center point of a box. For each frame:
+
+1. Compute the distance from each known track to each new centroid.
+2. Match pairs from the closest to the farthest. Each track and each detection is used once. A pair does not match if the distance is larger than `--max-distance` or the classes differ.
+3. A detection without a match starts a new track with a new ID.
+4. A track without a match waits for `--max-disappeared` frames. Then the tracker removes it.
+
+Print tracks for a short video:
+
+```bash
+python3 tools/bottle_gen.py --frames 5 | python3 tools/rect_detect.py | python3 tools/centroid_tracker.py
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `--max-distance PX` | 50 | Largest centroid move between two frames that still counts as the same object. Must be larger than `--speed` of the video. |
+| `--max-disappeared N` | 10 | Remove a track after it is not seen for N frames. |
+| `-i`, `--input PATH` | `-` | Input detections file. `-` means stdin. |
+| `-o`, `--output PATH` | `-` | Output tracks file. `-` means stdout. |
+
+### `tools/draw_tracks.py`: draw tracks on the video
+
+The script reads raw `bgr24` frames from stdin and tracks from a file (`--tracks`). It writes the frames to stdout. On each frame it draws:
+
+- the box of each object with its track ID;
+- the trajectory: the path of the box center over the last `--track-tail` frames.
+
+Each track has its own color. Older parts of the trajectory are thinner and more transparent, so the tail slowly fades out.
+
+Full pipeline: generator, detection, tracking, visualization:
+
+```bash
+mkfifo /tmp/tracks.fifo
+python3 tools/bottle_gen.py --classes 3 --class-w 0.1 0.7 0.2 --speed 4.5 \
+    | tee >(python3 tools/rect_detect.py | python3 tools/centroid_tracker.py > /tmp/tracks.fifo) \
+    | python3 tools/draw_tracks.py --tracks /tmp/tracks.fifo \
+    | ffplay -autoexit -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i -
+```
+
+Step by step, with files:
+
+```bash
+python3 tools/bottle_gen.py --classes 3 --class-w 0.1 0.7 0.2 > /tmp/video.bgr
+python3 tools/rect_detect.py < /tmp/video.bgr | python3 tools/centroid_tracker.py > /tmp/tracks.jsonl
+python3 tools/draw_tracks.py --tracks /tmp/tracks.jsonl --track-tail 20 < /tmp/video.bgr \
+    | ffplay -autoexit -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i -
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `-t`, `--tracks PATH` | required | Tracks file or named pipe. |
+| `--track-tail N` | 50 | Trajectory length in frames. `--track_tail` also works. |
+| `--size WxH` | 640x480 | Frame size. Must match the input video. |
+| `-i`, `--input PATH` | `-` | Input video file. `-` means stdin. |
+| `-o`, `--output PATH` | `-` | Output video file. `-` means stdout. |
+
 ### `tools/common/`: shared code
 
 This package holds code that more than one tool uses. Put new shared code here.
 
-- `pipe_io.py` reads and writes frames and detections, and it parses common arguments.
+- `pipe_io.py` reads and writes frames and JSON Lines records, opens files or stdin/stdout, and parses common arguments.
+- `drawing.py` draws boxes with labels, picks a color for each track ID, and draws semi-transparent lines.
 
 ## Development history
 
@@ -154,3 +221,5 @@ We build the project step by step. We update this section after each step.
    - Added `tools/bottle_gen.py`. It generates a video of rectangles moving on a conveyor.
    - Added `tools/rect_detect.py`. It is a mock detector that finds rectangles by color.
    - Added `tools/draw_detection.py`. It draws the detected boxes on the video.
+   - Added `tools/centroid_tracker.py`. It gives each detected object a track ID.
+   - Added `tools/draw_tracks.py`. It draws track IDs and fading trajectories on the video.

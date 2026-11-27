@@ -4,9 +4,11 @@ Two data formats go through the pipes:
 
 - Video: raw BGR24 frames, one after another, with no header.
   One frame is WIDTH * HEIGHT * 3 bytes.
-- Detections: JSON Lines, one line per frame, for example:
-  {"frame": 0, "detections": [{"class": "rectangle",
-                               "bbox": [10, 20, 64, 120], "p": 0.93}]}
+- Detections: JSON Lines, one line per frame. "bbox" is [x, y, w, h]
+  in pixels, "p" is the detection probability. A tracker adds
+  "track_id" to each detection. Example:
+
+{"frame": 0, "detections": [{"class": "rectangle", "bbox": [159, 167, 67, 122], "p": 0.778, "track_id": 1}]}
 """
 
 import argparse
@@ -14,8 +16,9 @@ import json
 import math
 import os
 import sys
-from typing import Any, BinaryIO, Dict, Iterator, List, Optional, TextIO, \
-    Tuple
+from contextlib import contextmanager
+from typing import IO, Any, BinaryIO, Dict, Iterator, List, Optional, \
+    TextIO, Tuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,6 +27,7 @@ from numpy.typing import NDArray
 DEFAULT_SIZE = "640x480"
 
 Detection = Dict[str, Any]
+Record = Dict[str, Any]
 
 
 def parse_size(value: str) -> Tuple[int, int]:
@@ -77,11 +81,42 @@ def add_size_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_io_arguments(parser: argparse.ArgumentParser, input_help: str,
+                     output_help: str) -> None:
+    parser.add_argument(
+        "-i",
+        "--input",
+        default="-",
+        help=f"{input_help}, '-' means stdin (default: -)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        default="-",
+        help=f"{output_help}, '-' means stdout (default: -)",
+    )
+
+
+@contextmanager
+def open_stream(path: str, mode: str) -> Iterator[IO[Any]]:
+    """Open a file, or use stdin/stdout when the path is '-'.
+
+    stdin and stdout are not closed at the end.
+    """
+    if path != "-":
+        with open(path, mode) as stream:
+            yield stream
+        return
+    std = sys.stdin if "r" in mode else sys.stdout
+    yield std.buffer if "b" in mode else std
+
+
 def read_frames(stream: BinaryIO, width: int,
                 height: int) -> Iterator[NDArray[np.uint8]]:
     """Yield BGR24 frames from a stream until it ends.
 
     A partial frame at the end of the stream is dropped with a warning.
+    The frames are read-only; copy a frame before drawing on it.
     """
     frame_bytes = width * height * 3
     while True:
@@ -102,6 +137,16 @@ def read_frames(stream: BinaryIO, width: int,
         yield np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 3)
 
 
+def make_detection(class_name: str, bbox: Tuple[int, int, int, int],
+                   p: float) -> Detection:
+    x, y, w, h = bbox
+    return {
+        "class": class_name,
+        "bbox": [int(x), int(y), int(w), int(h)],
+        "p": round(float(p), 3),
+    }
+
+
 def write_detections(stream: TextIO, frame_index: int,
                      detections: List[Detection]) -> None:
     record = {"frame": frame_index, "detections": detections}
@@ -110,12 +155,42 @@ def write_detections(stream: TextIO, frame_index: int,
     stream.flush()
 
 
-def read_detections(stream: TextIO) -> Optional[Dict[str, Any]]:
+def read_detections(stream: TextIO) -> Optional[Record]:
     """Read one JSON Lines record. Return None at the end of the stream."""
     line = stream.readline()
     if not line:
         return None
     return json.loads(line)
+
+
+def iter_records(stream: TextIO) -> Iterator[Record]:
+    """Yield JSON Lines records until the stream ends."""
+    while True:
+        record = read_detections(stream)
+        if record is None:
+            return
+        yield record
+
+
+def iter_frames_with_records(
+    frames: Iterator[NDArray[np.uint8]], records: TextIO
+) -> Iterator[Tuple[int, NDArray[np.uint8], Optional[Record]]]:
+    """Pair frame N with record N.
+
+    Yields (index, writable frame copy, record). The record is None when
+    the records stream ended before the video.
+    """
+    records_ended = False
+    for index, frame in enumerate(frames):
+        record = None if records_ended else read_detections(records)
+        if record is None and not records_ended:
+            print(f"warning: records ended at frame {index}, "
+                  "next frames have no boxes", file=sys.stderr)
+            records_ended = True
+        if record is not None and record["frame"] != index:
+            print(f"warning: frame {index} got the record for frame "
+                  f"{record['frame']}", file=sys.stderr)
+        yield index, frame.copy(), record
 
 
 def silence_stdout() -> None:

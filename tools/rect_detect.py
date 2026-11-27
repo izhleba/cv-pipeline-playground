@@ -21,8 +21,9 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from common.pipe_io import Detection, add_size_argument, \
-    non_negative_int, read_frames, silence_stdout, write_detections
+from common.pipe_io import Detection, add_io_arguments, add_size_argument, \
+    make_detection, non_negative_int, open_stream, read_frames, \
+    silence_stdout, write_detections
 
 
 CLASS_NAME = "rectangle"
@@ -86,18 +87,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
             f"random seed for the mock probability (default: {DEFAULT_SEED})"
         ),
     )
-    parser.add_argument(
-        "-i",
-        "--input",
-        default="-",
-        help="input video file, '-' means stdin (default: -)",
-    )
-    parser.add_argument(
-        "-o",
-        "--output",
-        default="-",
-        help="output detections file, '-' means stdout (default: -)",
-    )
+    add_io_arguments(parser, "input video file", "output detections file")
     return parser.parse_args(argv)
 
 
@@ -124,11 +114,7 @@ class RectDetector:
             if area < self.min_area:
                 continue
             p = float(self.rng.uniform(P_MIN, P_MAX))
-            detections.append({
-                "class": CLASS_NAME,
-                "bbox": [x, y, w, h],
-                "p": round(p, 3),
-            })
+            detections.append(make_detection(CLASS_NAME, (x, y, w, h), p))
         return detections
 
 
@@ -146,16 +132,9 @@ def run(source: BinaryIO, sink: TextIO, args: argparse.Namespace) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
     try:
-        if args.input == "-":
-            source = sys.stdin.buffer
-        else:
-            source = open(args.input, "rb")
-        with source:
-            if args.output == "-":
-                count = run(source, sys.stdout, args)
-            else:
-                with open(args.output, "w") as sink:
-                    count = run(source, sink, args)
+        with open_stream(args.input, "rb") as source, \
+                open_stream(args.output, "w") as sink:
+            count = run(source, sink, args)
     except BrokenPipeError:
         silence_stdout()
         return 0

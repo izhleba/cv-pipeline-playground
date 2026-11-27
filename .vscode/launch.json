@@ -68,6 +68,33 @@
                 "--input", "/tmp/bottle_gen.bgr",
                 "--output", "/tmp/bottle_gen_drawn.bgr"
             ]
+        },
+        {
+            "name": "centroid_tracker: file to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/centroid_tracker.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--max-distance", "50",
+                "--max-disappeared", "10",
+                "--input", "/tmp/bottle_gen.jsonl",
+                "--output", "/tmp/bottle_gen_tracks.jsonl"
+            ]
+        },
+        {
+            "name": "draw_tracks: file to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/draw_tracks.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--size", "640x480",
+                "--tracks", "/tmp/bottle_gen_tracks.jsonl",
+                "--track-tail", "50",
+                "--input", "/tmp/bottle_gen.bgr",
+                "--output", "/tmp/bottle_gen_tracks.bgr"
+            ]
         }
     ]
 }
