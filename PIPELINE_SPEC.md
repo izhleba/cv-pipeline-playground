@@ -1,6 +1,6 @@
 # Pipeline framework: short spec
 
-Status: draft for review. No code yet.
+Status: implemented in `pipeline/`. Example graphs are in `graphs/`. Paths in them are relative to `graphs/`, for example `../tools/bottle_gen.py`.
 
 ## Idea
 

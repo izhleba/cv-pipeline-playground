@@ -38,6 +38,18 @@ You need Python 3 and FFmpeg. FFmpeg gives you the `ffplay` video player.
    pip install -r requirements.txt
    ```
 
+## Pipeline framework
+
+The `pipeline/` package runs a graph of tools from a JSON file. It checks the links and types, starts the tools, and connects them with pipes. See `PIPELINE_SPEC.md` for the graph format and rules.
+
+```bash
+python3 -m pipeline run graphs/line_crossing.json             # line crossing demo in ffplay, saves the tracks log
+python3 -m pipeline run graphs/file_logs.json                 # .local/sample.mp4 in, logs to .local/
+python3 -m pipeline run graphs/line_crossing.json --dry-run   # check the graph, print the commands
+```
+
+Paths in a graph file are relative to the folder of that file. So the graphs in `graphs/` use paths like `../tools/rect_detect.py`.
+
 ## Tests
 
 Run all tests:
@@ -398,3 +410,5 @@ We build the project step by step. We update this section after each step.
    - Added the `.local/` folder for local files. Added commands that run the pipeline on a video file through `ffmpeg`.
    - `rect_detect` now cleans the mask with a morphological opening. Without it, compressed video gave extra thin boxes and extra track IDs.
    - Added `test/run_tests.sh`. It runs end-to-end tests of all tools and pipelines.
+2. **Pipeline framework.** Run a graph of tools from a JSON file (`PIPELINE_SPEC.md`).
+   - Added `pipeline/` and two example graphs in `graphs/`.

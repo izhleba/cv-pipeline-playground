@@ -1,0 +1,81 @@
+{
+  "params": {"size": "640x480", "fps": "25"},
+
+  "types": {
+    "video/bgr24": {"description": "Raw frames, 3 bytes per pixel, BGR order. Size comes from params. One record per frame."},
+    "detections": {"description": "JSON Lines from rect_detect. One line per frame."},
+    "tracks": {"description": "JSON Lines from centroid_tracker: detections plus track_id. One line per frame."},
+    "crossings": {"description": "JSON Lines from line_crossing. Sparse: a line only for frames with a crossing."}
+  },
+
+  "nodes": {
+    "gen": {
+      "cmd": ["python3", "../tools/bottle_gen.py", "--classes", "3", "--class-w", "0.1", "0.7", "0.2",
+              "--frames", "500", "--size", "${size}", "--fps", "${fps}"],
+      "inputs": {},
+      "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+    },
+    "detect": {
+      "cmd": ["python3", "../tools/rect_detect.py", "--size", "${size}"],
+      "inputs": {"video": {"type": "video/bgr24", "bind": "stdin"}},
+      "outputs": {"detections": {"type": "detections", "bind": "stdout"}}
+    },
+    "tracker": {
+      "cmd": ["python3", "../tools/centroid_tracker.py"],
+      "inputs": {"detections": {"type": "detections", "bind": "stdin"}},
+      "outputs": {"tracks": {"type": "tracks", "bind": "stdout"}}
+    },
+    "line": {
+      "cmd": ["python3", "../tools/line_crossing.py", "--line-x", "320"],
+      "inputs": {"tracks": {"type": "tracks", "bind": "stdin"}},
+      "outputs": {"crossings": {"type": "crossings", "bind": "stdout"}}
+    },
+    "draw_tracks": {
+      "cmd": ["python3", "../tools/draw_tracks.py", "--size", "${size}"],
+      "inputs": {
+        "video": {"type": "video/bgr24", "bind": "stdin"},
+        "tracks": {"type": "tracks", "bind": "--tracks"}
+      },
+      "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+    },
+    "draw_crossings": {
+      "cmd": ["python3", "../tools/draw_crossings.py", "--line-x", "320", "--size", "${size}"],
+      "inputs": {
+        "video": {"type": "video/bgr24", "bind": "stdin"},
+        "crossings": {"type": "crossings", "bind": "--crossings"}
+      },
+      "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+    },
+    "player": {
+      "cmd": ["ffplay", "-autoexit", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "bgr24",
+              "-video_size", "${size}", "-framerate", "${fps}", "-i", "-"],
+      "inputs": {"video": {"type": "video/bgr24", "bind": "stdin"}},
+      "outputs": {}
+    },
+    "tracks_log": {
+      "cmd": ["python3", "../tools/data_to_file.py", "--output", "../.local/tracks.jsonl"],
+      "inputs": {"lines": {"type": ["detections", "tracks", "crossings"], "bind": "stdin"}},
+      "outputs": {}
+    },
+    "draw_det": {
+      "cmd": ["python3", "../tools/draw_detection.py", "--size", "${size}"],
+      "inputs": {
+        "video": {"type": "video/bgr24", "bind": "stdin"},
+        "detections": {"type": "detections", "bind": "--detections"}
+      },
+      "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+    }
+  },
+
+  "edges": [
+    {"from": "gen.video", "to": "detect.video"},
+    {"from": "gen.video", "to": "draw_tracks.video"},
+    {"from": "detect.detections", "to": "tracker.detections"},
+    {"from": "tracker.tracks", "to": "line.tracks"},
+    {"from": "tracker.tracks", "to": "draw_tracks.tracks"},
+    {"from": "tracker.tracks", "to": "tracks_log.lines"},
+    {"from": "line.crossings", "to": "draw_crossings.crossings"},
+    {"from": "draw_tracks.video", "to": "draw_crossings.video"},
+    {"from": "draw_crossings.video", "to": "player.video"}
+  ]
+}

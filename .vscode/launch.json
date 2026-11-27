@@ -2,6 +2,24 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "pipeline: file_logs graph",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pipeline",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "args": ["run", "graphs/file_logs.json"]
+        },
+        {
+            "name": "pipeline: line_crossing graph, dry run",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pipeline",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "args": ["run", "graphs/line_crossing.json", "--dry-run"]
+        },
+        {
             "name": "bottle_gen: 200 frames to file",
             "type": "debugpy",
             "request": "launch",

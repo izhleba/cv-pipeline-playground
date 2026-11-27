@@ -1,0 +1,57 @@
+{
+  "params": {"size": "640x480", "input": "../.local/sample.mp4"},
+
+  "types": {
+    "video/bgr24": {"description": "Raw frames, 3 bytes per pixel, BGR order. Size comes from params. One record per frame."},
+    "detections": {"description": "JSON Lines from rect_detect. One line per frame."},
+    "tracks": {"description": "JSON Lines from centroid_tracker: detections plus track_id. One line per frame."},
+    "crossings": {"description": "JSON Lines from line_crossing. Sparse: a line only for frames with a crossing."}
+  },
+
+  "nodes": {
+    "src": {
+      "cmd": ["ffmpeg", "-loglevel", "error", "-i", "${input}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+      "inputs": {},
+      "outputs": {"video": {"type": "video/bgr24", "bind": "stdout"}}
+    },
+    "detect": {
+      "cmd": ["python3", "../tools/rect_detect.py", "--size", "${size}"],
+      "inputs": {"video": {"type": "video/bgr24", "bind": "stdin"}},
+      "outputs": {"detections": {"type": "detections", "bind": "stdout"}}
+    },
+    "tracker": {
+      "cmd": ["python3", "../tools/centroid_tracker.py"],
+      "inputs": {"detections": {"type": "detections", "bind": "stdin"}},
+      "outputs": {"tracks": {"type": "tracks", "bind": "stdout"}}
+    },
+    "line": {
+      "cmd": ["python3", "../tools/line_crossing.py", "--line-x", "320"],
+      "inputs": {"tracks": {"type": "tracks", "bind": "stdin"}},
+      "outputs": {"crossings": {"type": "crossings", "bind": "stdout"}}
+    },
+    "det_log": {
+      "cmd": ["python3", "../tools/data_to_file.py", "--output", "../.local/detections.jsonl"],
+      "inputs": {"lines": {"type": ["detections", "tracks", "crossings"], "bind": "stdin"}},
+      "outputs": {}
+    },
+    "tracks_log": {
+      "cmd": ["python3", "../tools/data_to_file.py", "--output", "../.local/tracks.jsonl"],
+      "inputs": {"lines": {"type": ["detections", "tracks", "crossings"], "bind": "stdin"}},
+      "outputs": {}
+    },
+    "cross_log": {
+      "cmd": ["python3", "../tools/data_to_file.py", "--output", "../.local/crossings.jsonl"],
+      "inputs": {"lines": {"type": ["detections", "tracks", "crossings"], "bind": "stdin"}},
+      "outputs": {}
+    }
+  },
+
+  "edges": [
+    {"from": "src.video", "to": "detect.video"},
+    {"from": "detect.detections", "to": "tracker.detections"},
+    {"from": "detect.detections", "to": "det_log.lines"},
+    {"from": "tracker.tracks", "to": "line.tracks"},
+    {"from": "tracker.tracks", "to": "tracks_log.lines"},
+    {"from": "line.crossings", "to": "cross_log.lines"}
+  ]
+}
