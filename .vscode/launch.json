@@ -51,6 +51,7 @@
                 "--hsv-lower", "0,80,50",
                 "--hsv-upper", "180,255,255",
                 "--min-area", "50",
+                "--open-kernel", "3",
                 "--seed", "0",
                 "--input", "/tmp/bottle_gen.bgr",
                 "--output", "/tmp/bottle_gen.jsonl"
@@ -117,8 +118,20 @@
             "args": [
                 "--size", "640x480",
                 "--crossings", "/tmp/bottle_gen_crossings.jsonl",
+                "--line-x", "320",
                 "--input", "/tmp/bottle_gen_tracks.bgr",
                 "--output", "/tmp/bottle_gen_crossings.bgr"
+            ]
+        },
+        {
+            "name": "data_to_file: stdin to log",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/data_to_file.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--output", "/tmp/data_to_file.jsonl",
+                "--pass-through"
             ]
         }
     ]

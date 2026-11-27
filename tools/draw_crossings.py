@@ -7,6 +7,11 @@ Next to the line it shows the frame number and the track ID of the
 last crossing, and the total number of crossings. The line turns green
 for a short time after each crossing.
 
+The crossings stream may skip frames. The tool reads it in the
+background and draws the last crossing it knows. It never waits for the
+crossings, so the video does not stop. In a live pipeline a crossing
+can appear a few frames late; the label still shows its real frame.
+
 Example with named pipes (FIFO):
 
     mkfifo /tmp/cross.fifo
@@ -21,16 +26,19 @@ Example with named pipes (FIFO):
 
 import argparse
 import sys
-from typing import BinaryIO, List, Optional, TextIO
+from typing import BinaryIO, List, Optional
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from common.drawing import draw_text_block
-from common.pipe_io import Record, add_io_arguments, add_size_argument, \
-    iter_frames_with_records, open_stream, read_frames, silence_stdout
+from common.pipe_io import Record, RecordFeed, add_io_arguments, \
+    add_size_argument, non_negative_int, open_stream, read_frames, \
+    silence_stdout
 
+
+DEFAULT_LINE_X = 320
 
 LINE_COLOR = (0, 220, 255)
 FLASH_COLOR = (0, 255, 0)
@@ -57,6 +65,16 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         required=True,
         help="crossings file or named pipe (JSON Lines from line_crossing)",
     )
+    parser.add_argument(
+        "--line-x",
+        type=non_negative_int,
+        default=DEFAULT_LINE_X,
+        help=(
+            "x position of the line before the first crossing arrives; "
+            "after that the position comes from the crossings data "
+            f"(default: {DEFAULT_LINE_X})"
+        ),
+    )
     add_io_arguments(parser, "input video file", "output video file")
     return parser.parse_args(argv)
 
@@ -64,27 +82,27 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 class CrossingOverlay:
     """Remembers the last crossing and draws the line with a label."""
 
-    def __init__(self) -> None:
-        self.line_x: Optional[int] = None
+    def __init__(self, line_x: int) -> None:
+        self.line_x = line_x
         self.last_frame: Optional[int] = None
         self.last_ids: List[int] = []
         self.total = 0
+        # Video frame where the last crossing was first shown.
+        self.shown_at: Optional[int] = None
 
-    def update(self, record: Optional[Record]) -> None:
-        if record is None:
-            return
-        self.line_x = record["line_x"]
-        self.total = record["total"]
-        if record["crossings"]:
-            self.last_frame = record["frame"]
-            self.last_ids = [c["track_id"] for c in record["crossings"]]
+    def update(self, records: List[Record], index: int) -> None:
+        for record in records:
+            self.line_x = record["line_x"]
+            self.total = record["total"]
+            if record["crossings"]:
+                self.last_frame = record["frame"]
+                self.last_ids = [c["track_id"] for c in record["crossings"]]
+                self.shown_at = index
 
     def draw(self, frame: NDArray[np.uint8], index: int) -> None:
-        if self.line_x is None:
-            return
         height, width = frame.shape[:2]
-        flash = (self.last_frame is not None
-                 and index - self.last_frame < FLASH_FRAMES)
+        flash = (self.shown_at is not None
+                 and index - self.shown_at < FLASH_FRAMES)
         color = FLASH_COLOR if flash else LINE_COLOR
         thickness = FLASH_THICKNESS if flash else LINE_THICKNESS
         cv2.line(frame, (self.line_x, 0), (self.line_x, height - 1), color,
@@ -105,13 +123,14 @@ class CrossingOverlay:
                         align_right=align_right)
 
 
-def run(source: BinaryIO, crossings: TextIO, sink: BinaryIO, width: int,
-        height: int) -> int:
-    overlay = CrossingOverlay()
+def run(source: BinaryIO, crossings_path: str, sink: BinaryIO, width: int,
+        height: int, line_x: int) -> int:
+    overlay = CrossingOverlay(line_x)
+    feed = RecordFeed(crossings_path)
     count = 0
-    frames = read_frames(source, width, height)
-    for index, frame, record in iter_frames_with_records(frames, crossings):
-        overlay.update(record)
+    for index, frame in enumerate(read_frames(source, width, height)):
+        frame = frame.copy()
+        overlay.update(feed.take_until(index), index)
         overlay.draw(frame, index)
         sink.write(frame.tobytes())
         count += 1
@@ -124,9 +143,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     width, height = args.size
     try:
         with open_stream(args.input, "rb") as source, \
-                open_stream(args.crossings, "r") as crossings, \
                 open_stream(args.output, "wb") as sink:
-            count = run(source, crossings, sink, width, height)
+            count = run(source, args.crossings, sink, width, height,
+                        args.line_x)
     except BrokenPipeError:
         silence_stdout()
         return 0

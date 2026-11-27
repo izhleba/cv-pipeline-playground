@@ -81,8 +81,9 @@ A mock detector is a simple stand-in for a real detector. It lets us build the p
 The script reads raw `bgr24` frames from stdin. For each frame it does three steps:
 
 1. It makes a mask of pixels inside a color range. The range is in HSV (hue, saturation, value). The default range keeps strong colors and skips the gray belt and background.
-2. It finds connected areas in the mask with `cv2.connectedComponentsWithStats`.
-3. It reports each area as class `rectangle`, with a bounding box and a random probability `p` from 0.7 to 0.99.
+2. It cleans the mask with a morphological opening. The opening removes thin noise, for example 1-pixel color fringes that video compression adds at rectangle edges.
+3. It finds connected areas in the mask with `cv2.connectedComponentsWithStats`.
+4. It reports each area as class `rectangle`, with a bounding box and a random probability `p` from 0.7 to 0.99.
 
 The output is JSON Lines: one JSON object per line, one line per frame. A bounding box is `[x, y, w, h]`: the top-left corner, the width, and the height in pixels.
 
@@ -102,6 +103,7 @@ python3 tools/bottle_gen.py --frames 5 | python3 tools/rect_detect.py
 | `--hsv-lower H,S,V` | `0,80,50` | Lower bound of the color mask. H is 0-180, S and V are 0-255. |
 | `--hsv-upper H,S,V` | `180,255,255` | Upper bound of the color mask. |
 | `--min-area N` | 50 | Ignore areas smaller than N pixels. |
+| `--open-kernel N` | 3 | Size of the morphological opening kernel. The opening removes mask details thinner than N pixels, for example color fringes from video compression. `0` or `1` turns it off. |
 | `--seed N` | 0 | Random seed for `p`. |
 | `-i`, `--input PATH` | `-` | Input video file. `-` means stdin. |
 | `-o`, `--output PATH` | `-` | Output detections file. `-` means stdout. |
@@ -212,24 +214,27 @@ The script counts objects that cross a vertical line. You set the line position 
 
 A crossing counts only when the whole bounding box passes the line. The box must first be fully on one side of the line, and later fully on the other side. Each track is counted at most once. An object that first appears on the line is not counted, because we did not see it fully on one side.
 
-The script reads tracks (JSON Lines from `centroid_tracker`) from stdin. It writes one JSON line per frame. The line has the frame number, the line position, the tracks that crossed in this frame, and the total count so far:
+The script reads tracks (JSON Lines from `centroid_tracker`) from stdin. By default it writes a JSON line only for frames with a crossing. The line has the frame number, the line position, the tracks that crossed in this frame, and the total count so far:
 
 ```json
 {"frame": 107, "line_x": 320, "crossings": [{"track_id": 5, "class": "rectangle", "direction": "left_to_right"}], "total": 3}
 ```
 
-`direction` is `left_to_right` or `right_to_left`. Frames without crossings have `"crossings": []`.
+`direction` is `left_to_right` or `right_to_left`.
 
-Print only the frames with crossings:
+With `--all-frames`, the script writes a line for every frame. Frames without crossings then have `"crossings": []`.
+
+Print the crossings:
 
 ```bash
 python3 tools/bottle_gen.py | python3 tools/rect_detect.py | python3 tools/centroid_tracker.py \
-    | python3 tools/line_crossing.py --line-x 320 | grep -v '"crossings": \[\]'
+    | python3 tools/line_crossing.py --line-x 320
 ```
 
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `--line-x X` | 320 | X position of the vertical line in pixels. |
+| `--all-frames` | off | Write a line for every frame, also without crossings. |
 | `-i`, `--input PATH` | `-` | Input tracks file. `-` means stdin. |
 | `-o`, `--output PATH` | `-` | Output crossings file. `-` means stdout. |
 
@@ -242,12 +247,46 @@ The script reads raw `bgr24` frames from stdin and crossings from a file (`--cro
 
 The line turns green for a few frames after each crossing.
 
+The crossings stream can skip frames. The script reads it in the background and draws the last crossing it knows. It never waits for crossings, so the video does not stop. A crossing is shown from its own frame or later, never earlier. In a live pipeline the analysis runs a bit behind the video, so a crossing can appear a few frames late. The label still shows the real frame number.
+
+Before the first crossing arrives, the script draws the line at `--line-x`. After that it takes the line position from the crossings data.
+
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `-c`, `--crossings PATH` | required | Crossings file or named pipe. |
+| `--line-x X` | 320 | Line position before the first crossing arrives. Use the same value as in `line_crossing`. |
 | `--size WxH` | 640x480 | Frame size. Must match the input video. |
 | `-i`, `--input PATH` | `-` | Input video file. `-` means stdin. |
 | `-o`, `--output PATH` | `-` | Output video file. `-` means stdout. |
+
+### `tools/data_to_file.py`: save pipeline data to a log file
+
+The script saves pipeline data to a log file. It reads text lines from stdin and writes them to the file as they are. In the pipeline each line is the data of one processed frame, for example the output of `rect_detect`, `centroid_tracker`, or `line_crossing`.
+
+The script writes each line to the file at once. If the pipeline stops, the log still has every frame processed so far.
+
+The script does not check the content of the lines. It only checks that the input is UTF-8 text split into lines. If it is not, the script stops with an error and exit code 1. For example, this happens if you send raw video to it.
+
+Save the detection log:
+
+```bash
+python3 tools/bottle_gen.py | python3 tools/rect_detect.py | python3 tools/data_to_file.py --output /tmp/det.jsonl
+```
+
+With `--pass-through`, the script also writes each line to stdout. Then you can put it in the middle of a pipeline. This command saves the tracks log and the crossings log in one run:
+
+```bash
+python3 tools/bottle_gen.py | python3 tools/rect_detect.py | python3 tools/centroid_tracker.py \
+    | python3 tools/data_to_file.py --output /tmp/tracks.jsonl --pass-through \
+    | python3 tools/line_crossing.py --line-x 320 \
+    | python3 tools/data_to_file.py --output /tmp/crossings.jsonl
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `-o`, `--output PATH` | required | Log file. |
+| `-a`, `--append` | off | Add to the end of the file instead of overwriting it. |
+| `--pass-through` | off | Also write each line to stdout. |
 
 ### Full pipeline: line crossing demo
 
@@ -277,6 +316,53 @@ python3 tools/bottle_gen.py --classes 3 --class-w 0.1 0.7 0.2 --frames 500 \
     | ffplay -autoexit -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i -
 ```
 
+### Run the pipeline on a video file
+
+Keep local files (videos, logs, results) in `.local/`. Git ignores this folder.
+
+`ffmpeg` reads the video file and sends raw `bgr24` frames to the pipeline. This works for any video format that `ffmpeg` can read.
+
+Make a sample video once:
+
+```bash
+mkdir -p .local
+python3 tools/bottle_gen.py --classes 3 --class-w 0.1 0.7 0.2 --frames 500 --speed 4.5 \
+    | ffmpeg -y -loglevel error -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i - \
+        -c:v libx264 -pix_fmt yuv420p .local/sample.mp4
+```
+
+Without visualization. The pipeline saves the logs of all steps:
+
+```bash
+ffmpeg -loglevel error -i .local/sample.mp4 -f rawvideo -pix_fmt bgr24 - \
+    | python3 tools/rect_detect.py \
+    | python3 tools/data_to_file.py --output .local/detections.jsonl --pass-through \
+    | python3 tools/centroid_tracker.py \
+    | python3 tools/data_to_file.py --output .local/tracks.jsonl --pass-through \
+    | python3 tools/line_crossing.py --line-x 320 \
+    | python3 tools/data_to_file.py --output .local/crossings.jsonl
+```
+
+With visualization in `ffplay` (create the named pipes once with `mkfifo /tmp/tracks.fifo /tmp/cross.fifo`):
+
+```bash
+ffmpeg -loglevel error -i .local/sample.mp4 -f rawvideo -pix_fmt bgr24 - \
+    | tee >(python3 tools/rect_detect.py | python3 tools/centroid_tracker.py \
+            | tee /tmp/tracks.fifo | python3 tools/line_crossing.py --line-x 320 > /tmp/cross.fifo) \
+    | python3 tools/draw_tracks.py --tracks /tmp/tracks.fifo \
+    | python3 tools/draw_crossings.py --crossings /tmp/cross.fifo \
+    | ffplay -autoexit -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i -
+```
+
+To save the visualization to a file, replace the last `ffplay` line with:
+
+```bash
+    | ffmpeg -y -loglevel error -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i - \
+        -c:v libx264 -pix_fmt yuv420p .local/result.mp4
+```
+
+Compression changes the video a little. Results from the MP4 file can differ from the raw generator output by about one frame at crossings.
+
 ### `tools/common/`: shared code
 
 This package holds code that more than one tool uses. Put new shared code here.
@@ -296,3 +382,6 @@ We build the project step by step. We update this section after each step.
    - Added `tools/draw_tracks.py`. It draws track IDs and fading trajectories on the video.
    - Added `tools/line_crossing.py`. It counts tracks that fully cross a vertical line.
    - Added `tools/draw_crossings.py`. It draws the line and the last crossing on the video.
+   - Added `tools/data_to_file.py`. It saves pipeline data to a log file, one line per frame.
+   - Added the `.local/` folder for local files. Added commands that run the pipeline on a video file through `ffmpeg`.
+   - `rect_detect` now cleans the mask with a morphological opening. Without it, compressed video gave extra thin boxes and extra track IDs.

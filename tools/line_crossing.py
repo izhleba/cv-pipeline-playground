@@ -1,9 +1,12 @@
 """Detect tracks that cross a vertical line.
 
-It reads tracks (JSON Lines from centroid_tracker) from stdin and writes
-one JSON line per frame to stdout:
+It reads tracks (JSON Lines from centroid_tracker) from stdin. For each
+frame with a crossing it writes one JSON line to stdout:
 
 {"frame": 120, "line_x": 320, "crossings": [{"track_id": 5, "class": "rectangle", "direction": "left_to_right"}], "total": 3}
+
+With --all-frames it writes a line for every frame, with an empty
+"crossings" list when nothing crossed.
 
 A crossing counts only when the whole bounding box passes the line:
 the box was fully on one side of the line and later is fully on the
@@ -39,7 +42,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Detect tracks whose bounding box fully crosses a vertical line. "
-            "Reads tracks as JSON Lines, writes one JSON line per frame."
+            "Reads tracks as JSON Lines, writes one JSON line per frame "
+            "with a crossing."
         )
     )
     parser.add_argument(
@@ -48,6 +52,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=DEFAULT_LINE_X,
         help=f"x position of the vertical line in pixels "
              f"(default: {DEFAULT_LINE_X})",
+    )
+    parser.add_argument(
+        "--all-frames",
+        action="store_true",
+        help="write a line for every frame, also without crossings",
     )
     add_io_arguments(parser, "input tracks file", "output crossings file")
     return parser.parse_args(argv)
@@ -92,11 +101,14 @@ class LineCrossingDetector:
         return crossings
 
 
-def run(source: TextIO, sink: TextIO, line_x: int) -> int:
+def run(source: TextIO, sink: TextIO, line_x: int, all_frames: bool) -> int:
     detector = LineCrossingDetector(line_x)
     count = 0
     for record in iter_records(source):
+        count += 1
         crossings = detector.update(record["detections"])
+        if not crossings and not all_frames:
+            continue
         output = {
             "frame": record["frame"],
             "line_x": line_x,
@@ -105,7 +117,6 @@ def run(source: TextIO, sink: TextIO, line_x: int) -> int:
         }
         sink.write(json.dumps(output) + "\n")
         sink.flush()
-        count += 1
     return count
 
 
@@ -114,7 +125,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         with open_stream(args.input, "r") as source, \
                 open_stream(args.output, "w") as sink:
-            count = run(source, sink, args.line_x)
+            count = run(source, sink, args.line_x, args.all_frames)
     except BrokenPipeError:
         silence_stdout()
         return 0

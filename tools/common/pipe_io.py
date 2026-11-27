@@ -15,10 +15,13 @@ import argparse
 import json
 import math
 import os
+import queue
 import sys
+import threading
+from collections import deque
 from contextlib import contextmanager
-from typing import IO, Any, BinaryIO, Dict, Iterator, List, Optional, \
-    TextIO, Tuple
+from typing import IO, Any, BinaryIO, Deque, Dict, Iterator, List, \
+    Optional, TextIO, Tuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -172,13 +175,49 @@ def iter_records(stream: TextIO) -> Iterator[Record]:
         yield record
 
 
+class RecordFeed:
+    """Reads records in a background thread, so the reader never blocks.
+
+    Use it for streams that skip frames, for example line_crossing
+    output. take_until(N) returns the records for frames up to N that
+    have arrived so far. In a live pipeline a record can arrive a few
+    frames late; from a file it always arrives in time.
+    """
+
+    def __init__(self, path: str) -> None:
+        self.incoming: "queue.Queue[Record]" = queue.Queue()
+        self.pending: Deque[Record] = deque()
+        # Only the background thread opens and closes the stream. Closing
+        # it from the main thread while a read waits would hang forever.
+        self.thread = threading.Thread(target=self._read, args=(path,),
+                                       daemon=True)
+        self.thread.start()
+
+    def _read(self, path: str) -> None:
+        with open_stream(path, "r") as stream:
+            for record in iter_records(stream):
+                self.incoming.put(record)
+
+    def take_until(self, frame_index: int) -> List[Record]:
+        while True:
+            try:
+                self.pending.append(self.incoming.get_nowait())
+            except queue.Empty:
+                break
+        ready: List[Record] = []
+        while self.pending and self.pending[0]["frame"] <= frame_index:
+            ready.append(self.pending.popleft())
+        return ready
+
+
 def iter_frames_with_records(
     frames: Iterator[NDArray[np.uint8]], records: TextIO
 ) -> Iterator[Tuple[int, NDArray[np.uint8], Optional[Record]]]:
     """Pair frame N with record N.
 
-    Yields (index, writable frame copy, record). The record is None when
-    the records stream ended before the video.
+    Use it for streams with one record per frame. It waits for each
+    record. Yields (index, writable frame copy, record). The record is
+    None when the records stream ended before the video.
     """
     records_ended = False
     for index, frame in enumerate(frames):

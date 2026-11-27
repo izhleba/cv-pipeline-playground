@@ -4,8 +4,10 @@ It reads frames from stdin and writes one JSON line per frame to stdout.
 Detection steps:
 
 1. Make a mask of pixels inside a color range (HSV).
-2. Find connected areas in the mask.
-3. Report the bounding box of each area as class "rectangle".
+2. Clean the mask with a morphological opening. It removes thin noise,
+   for example color fringes from video compression.
+3. Find connected areas in the mask.
+4. Report the bounding box of each area as class "rectangle".
    The probability "p" is random, from 0.7 to 0.99.
 
 Example:
@@ -30,6 +32,7 @@ CLASS_NAME = "rectangle"
 DEFAULT_HSV_LOWER = "0,80,50"
 DEFAULT_HSV_UPPER = "180,255,255"
 DEFAULT_MIN_AREA = 50
+DEFAULT_OPEN_KERNEL = 3
 DEFAULT_SEED = 0
 P_MIN = 0.7
 P_MAX = 0.99
@@ -80,6 +83,16 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--open-kernel",
+        type=non_negative_int,
+        default=DEFAULT_OPEN_KERNEL,
+        help=(
+            "size in pixels of the square kernel for the morphological "
+            "opening; it removes mask details thinner than this; 0 or 1 "
+            f"turns it off (default: {DEFAULT_OPEN_KERNEL})"
+        ),
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=DEFAULT_SEED,
@@ -96,15 +109,20 @@ class RectDetector:
 
     def __init__(self, hsv_lower: Tuple[int, int, int],
                  hsv_upper: Tuple[int, int, int], min_area: int,
-                 seed: int) -> None:
+                 open_kernel: int, seed: int) -> None:
         self.hsv_lower = np.array(hsv_lower, dtype=np.uint8)
         self.hsv_upper = np.array(hsv_upper, dtype=np.uint8)
         self.min_area = min_area
+        self.kernel: Optional[NDArray[np.uint8]] = None
+        if open_kernel > 1:
+            self.kernel = np.ones((open_kernel, open_kernel), dtype=np.uint8)
         self.rng = np.random.default_rng(seed)
 
     def detect(self, frame: NDArray[np.uint8]) -> List[Detection]:
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, self.hsv_lower, self.hsv_upper)
+        if self.kernel is not None:
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self.kernel)
         count, _, stats, _ = cv2.connectedComponentsWithStats(mask)
 
         detections: List[Detection] = []
@@ -121,7 +139,7 @@ class RectDetector:
 def run(source: BinaryIO, sink: TextIO, args: argparse.Namespace) -> int:
     width, height = args.size
     detector = RectDetector(args.hsv_lower, args.hsv_upper, args.min_area,
-                            args.seed)
+                            args.open_kernel, args.seed)
     count = 0
     for index, frame in enumerate(read_frames(source, width, height)):
         write_detections(sink, index, detector.detect(frame))
