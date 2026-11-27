@@ -39,6 +39,35 @@
                 "--seed", "0",
                 "--output", "/tmp/bottle_gen.bgr"
             ]
+        },
+        {
+            "name": "rect_detect: file to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/rect_detect.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--size", "640x480",
+                "--hsv-lower", "0,80,50",
+                "--hsv-upper", "180,255,255",
+                "--min-area", "50",
+                "--seed", "0",
+                "--input", "/tmp/bottle_gen.bgr",
+                "--output", "/tmp/bottle_gen.jsonl"
+            ]
+        },
+        {
+            "name": "draw_detection: file to file",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/draw_detection.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--size", "640x480",
+                "--detections", "/tmp/bottle_gen.jsonl",
+                "--input", "/tmp/bottle_gen.bgr",
+                "--output", "/tmp/bottle_gen_drawn.bgr"
+            ]
         }
     ]
 }

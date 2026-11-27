@@ -9,8 +9,6 @@ By default, frames go to stdout, so you can pipe them to ffplay:
 """
 
 import argparse
-import math
-import os
 import sys
 from typing import BinaryIO, Dict, List, Optional, Tuple
 
@@ -18,10 +16,12 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from common.pipe_io import add_size_argument, non_negative_float, \
+    positive_float, positive_int, silence_stdout
+
 
 DEFAULT_FRAMES = 200
 DEFAULT_FPS = 25.0
-DEFAULT_SIZE = "640x480"
 DEFAULT_SPEED = 4.0
 DEFAULT_CLASSES = 1
 DEFAULT_CLASS_WEIGHTS = [1.0]
@@ -43,41 +43,6 @@ CLASS_COLORS = [
     (70, 70, 220),
     (200, 200, 60),
 ]
-
-
-def parse_size(value: str) -> Tuple[int, int]:
-    """Parse a 'WIDTHxHEIGHT' string into (width, height)."""
-    try:
-        width_str, height_str = value.lower().split("x")
-        width, height = int(width_str), int(height_str)
-    except ValueError:
-        raise argparse.ArgumentTypeError(
-            f"invalid size '{value}', expected WIDTHxHEIGHT, e.g. 640x480"
-        )
-    if width <= 0 or height <= 0:
-        raise argparse.ArgumentTypeError("width and height must be positive")
-    return width, height
-
-
-def positive_int(value: str) -> int:
-    number = int(value)
-    if number <= 0:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return number
-
-
-def positive_float(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number) or number <= 0:
-        raise argparse.ArgumentTypeError("must be a positive number")
-    return number
-
-
-def non_negative_float(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number) or number < 0:
-        raise argparse.ArgumentTypeError("must be a non-negative number")
-    return number
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -138,12 +103,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=DEFAULT_FPS,
         help=f"frame rate (default: {DEFAULT_FPS:g})",
     )
-    parser.add_argument(
-        "--size",
-        type=parse_size,
-        default=parse_size(DEFAULT_SIZE),
-        help=f"frame size as WIDTHxHEIGHT (default: {DEFAULT_SIZE})",
-    )
+    add_size_argument(parser)
     parser.add_argument(
         "-o",
         "--output",
@@ -277,10 +237,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             with open(args.output, "wb") as stream:
                 write_frames(stream, scene, count)
     except BrokenPipeError:
-        # The reader (e.g. ffplay) closed the pipe early. Point stdout at
-        # devnull so the final flush at exit does not raise again.
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
+        silence_stdout()
         return 0
 
     print(f"bottle_gen: wrote {count} frames {width}x{height} "
