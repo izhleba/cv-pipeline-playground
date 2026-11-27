@@ -34,6 +34,10 @@ You need Docker. The image has all the libraries: Python, FFmpeg, OpenCV, and Li
 
 To run without Docker, see "Setup" and "Web UI" below.
 
+Example: the `line_crossing.json` graph runs in the web UI. The video and the tracks log update live in the Visualization panel.
+
+![Web UI example](docs/web-ui.gif)
+
 ## Goals
 
 We are building a demo application. The application does three things:
