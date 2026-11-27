@@ -1,5 +1,39 @@
 # CV Pipeline Playground
 
+## How to run
+
+You need Docker. The image has all the libraries: Python, FFmpeg, OpenCV, and LiteGraph.js.
+
+1. Start the app:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+   If port 8000 is busy, choose another port: `PORT=8080 docker compose up --build -d`.
+
+2. Open http://localhost:8000 in a browser.
+
+3. The `line_crossing.json` graph loads. Press **Run**. The video plays in the **Visualization** panel on the right.
+
+4. To run `file_logs.json`, first create the test video `.local/sample.mp4` once:
+
+   ```bash
+   docker compose exec app sh -c "mkdir -p .local && python tools/bottle_gen.py --classes 3 --class-w 0.1 0.7 0.2 --frames 500 --speed 4.5 \
+       | ffmpeg -y -loglevel error -f rawvideo -pixel_format bgr24 -video_size 640x480 -framerate 25 -i - \
+       -c:v libx264 -pix_fmt yuv420p .local/sample.mp4"
+   ```
+
+   Then pick `file_logs.json` in the list and press **Run**. The logs go to `.local/` on your computer.
+
+5. Stop the app:
+
+   ```bash
+   docker compose down
+   ```
+
+To run without Docker, see "Setup" and "Web UI" below.
+
 ## Goals
 
 We are building a demo application. The application does three things:
